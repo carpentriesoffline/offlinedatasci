@@ -1,7 +1,25 @@
 # Using the Downloads
 
-This page provides information how to use the software, packages, and lessons downloded by offlinedatasci.
+This page provides information how to use the software, packages, and lessons downloaded by offlinedatasci.
 `<path>` refers to the directory you provided when running offlinedatasci.
+
+## Opening the Landing Page (`index.html`)
+
+After downloading materials, offlinedatasci creates a top-level `<path>/index.html` landing page with links to all downloaded installers, package mirrors, and workshop lessons along with offline setup instructions.
+
+You can generate or refresh the page and open it directly in your default web browser with:
+
+```sh
+offlinedatasci open <path>
+```
+
+To regenerate `<path>/index.html` without launching a browser (for example, when preparing files for a workshop web server):
+
+```sh
+offlinedatasci open --no-browser <path>
+```
+
+You can also open `<path>/index.html` directly by double-clicking it in your file manager or serving `<path>` over HTTP for workshop participants.
 
 ## Installing Python, R, and RStudio
 

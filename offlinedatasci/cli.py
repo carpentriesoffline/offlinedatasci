@@ -6,6 +6,8 @@ from offlinedatasci import *
 def get_installer_function(selection, ods_dir):
     if selection == "all":
         download_all(ods_dir)
+    elif selection == "r":
+        try_except_functions(ods_dir, download_r)
     elif selection == "rstudio":
         try_except_functions(ods_dir, download_rstudio)
     elif selection == "python":
@@ -68,6 +70,18 @@ def main():
         help='Name(s) of packages to add to the repository'
     )
 
+    # Open top-level landing page subcommand
+    open_parser = subparsers.add_parser(
+        'open',
+        help='Generate (or refresh) the top-level index.html and open it in a browser',
+        description='Generate or refresh the top-level index.html landing page with links and offline usage instructions, then open it in your default browser.',
+    )
+    open_parser.add_argument(
+        '--no-browser',
+        action='store_true',
+        help='Generate or refresh index.html without launching a web browser'
+    )
+
     parser.add_argument('path',
                         metavar = 'path',
                         type = str,
@@ -80,6 +94,7 @@ def main():
     if args.command == 'install':
         for i in args.item:
             get_installer_function(i, ods_dir)
+        try_except_functions(ods_dir, add_top_level_index_page)
 
     elif args.command == 'add':
         packages_to_install = package_selection(args.package_type[0], args.packages)
@@ -87,6 +102,11 @@ def main():
             download_python_packages(ods_dir, packages_to_install)
         elif args.package_type[0] == "r-packages":
             download_r_packages(ods_dir, packages_to_install)
+        try_except_functions(ods_dir, add_top_level_index_page)
+
+    elif args.command == 'open':
+        index_path = open_index_page(ods_dir, open_browser=not args.no_browser)
+        console.print(f"Landing page written to {index_path}")
 
 
 if __name__=='__main__':
