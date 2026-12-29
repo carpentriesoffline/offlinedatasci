@@ -3,6 +3,7 @@
 #Downloading Data Carpentry website using httrack
 
 from pathlib import Path
+import html
 import airium
 import bs4 as bs
 import os
@@ -15,6 +16,7 @@ import requests
 import shutil
 import sys
 import warnings
+import webbrowser
 
 from rich.console import Console
 from rich.progress import (
@@ -48,35 +50,325 @@ def _file_progress():
     )
 
 
-def add_lesson_index_page(lesson_path):
-    """Add a basic landing page for lessons
-    
-    Uses the top-level directory name to group lessons into sections by source
-    Then displays an unordered list of lessons within each source
+_INDEX_STYLES = """
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.6;
+  color: #1f2933;
+  background: #f8fafc;
+  margin: 0;
+  padding: 0;
+}
+header {
+  background: #1d4e89;
+  color: #ffffff;
+  padding: 1.75rem 1.5rem;
+}
+header h1 {
+  margin: 0 0 0.35rem 0;
+  font-size: 1.75rem;
+}
+header p {
+  margin: 0;
+  opacity: 0.92;
+}
+nav {
+  background: #ffffff;
+  border-bottom: 1px solid #d9e2ec;
+  padding: 0.65rem 1.5rem;
+}
+nav a {
+  color: #1d4e89;
+  text-decoration: none;
+  font-weight: 600;
+  margin-right: 1.25rem;
+}
+nav a:hover {
+  text-decoration: underline;
+}
+main {
+  max-width: 960px;
+  margin: 1.5rem auto;
+  padding: 0 1.25rem 2.5rem 1.25rem;
+}
+section {
+  background: #ffffff;
+  border: 1px solid #d9e2ec;
+  border-radius: 6px;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+h2 {
+  margin-top: 0;
+  color: #102a43;
+  border-bottom: 1px solid #e4e7eb;
+  padding-bottom: 0.35rem;
+}
+h3 {
+  color: #243b53;
+  margin-bottom: 0.35rem;
+}
+pre {
+  background: #f0f4f8;
+  border: 1px solid #d9e2ec;
+  border-radius: 4px;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+}
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.92em;
+}
+ul {
+  padding-left: 1.35rem;
+}
+li {
+  margin: 0.25rem 0;
+}
+.muted {
+  color: #627d98;
+}
+footer {
+  max-width: 960px;
+  margin: 0 auto 2rem auto;
+  padding: 0 1.25rem;
+  color: #627d98;
+  font-size: 0.9rem;
+}
+""".strip()
 
+
+def _relative_href(*parts):
+    """Build a URL-encoded relative POSIX href for local and HTTP browsing."""
+    rel = Path(*parts).as_posix()
+    return urllib.parse.quote(rel, safe="/")
+
+
+def _list_files(directory):
+    """Return sorted visible file names inside directory (non-recursive)."""
+    directory = Path(directory)
+    if not directory.is_dir():
+        return []
+    return sorted(
+        entry.name
+        for entry in directory.iterdir()
+        if entry.is_file() and not entry.name.startswith(".") and entry.name != "index.html"
+    )
+
+
+def _discover_lessons(lesson_path):
+    """Return sorted list of (source_name, [lesson_names]) under lesson_path."""
+    lesson_path = Path(lesson_path)
+    if not lesson_path.is_dir():
+        return []
+    discovered = []
+    for source_dir in sorted(p for p in lesson_path.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        lessons = sorted(
+            p.name
+            for p in source_dir.iterdir()
+            if p.is_dir() and not p.name.startswith(".")
+        )
+        discovered.append((source_dir.name, lessons))
+    return discovered
+
+
+def add_lesson_index_page(lesson_path):
+    """Add a basic landing page for lessons.
+
+    Uses the top-level directory name to group lessons into sections by source
+    and displays an unordered list of lessons within each source.
     """
     lesson_path = Path(lesson_path)
+    lesson_path.mkdir(parents=True, exist_ok=True)
+    discovered = _discover_lessons(lesson_path)
+
     a = airium.Airium()
     a('<!DOCTYPE html>')
-    sources = next(os.walk(lesson_path))[1]
-    with a.html():
-        for source in sources:
-            with a.head():
-                a.meta(charset="utf-8")
-                a.title(_t="Lessons")
-            with a.body():
-                a.h1(_t="Lesson Material")
-                a.h2(_t=source.replace('-', ' ').title())
-            lessons = next(os.walk(Path(lesson_path, Path(source))))[1]
-            with a.ul():
-                for lesson in lessons:
-                    with a.li():
-                        lesson_index = Path(Path(source), Path(lesson), Path("index.html"))
-                        with a.a(href = lesson_index):
-                            a(lesson.replace('-', ' ').title())
+    with a.html(lang="en"):
+        with a.head():
+            a.meta(charset="utf-8")
+            a.title(_t="Lessons")
+        with a.body():
+            a.h1(_t="Lesson Material")
+            if not discovered:
+                a.p(_t="No lesson materials have been downloaded yet.")
+            for source, lessons in discovered:
+                a.h2(_t=html.escape(source.replace('-', ' ').title()))
+                if lessons:
+                    with a.ul():
+                        for lesson in lessons:
+                            with a.li():
+                                lesson_href = _relative_href(source, lesson, "index.html")
+                                with a.a(href=lesson_href):
+                                    a(html.escape(lesson.replace('-', ' ').title()))
 
-    with open(Path(Path(lesson_path), Path("index.html")), "w+") as index_file:
-        index_file.writelines(str(a))
+    index_path = lesson_path / "index.html"
+    with open(index_path, "w", encoding="utf-8") as index_file:
+        index_file.write(str(a))
+    return index_path
+
+
+def add_top_level_index_page(ods_dir):
+    """Generate a top-level index.html landing page with links and offline usage instructions.
+
+    Inspects ``ods_dir`` for downloaded installers (Python, R, RStudio), local
+    package mirrors (PyPI, miniCRAN), and cloned lesson websites, then writes a
+    self-contained offline HTML page at ``<ods_dir>/index.html``.
+
+    Keyword arguments:
+    ods_dir -- Root directory containing downloaded offlinedatasci files
+    """
+    ods_path = Path(ods_dir)
+    ods_path.mkdir(parents=True, exist_ok=True)
+
+    installer_groups = [
+        ("Python", "python", _list_files(ods_path / "python")),
+        ("R", "R", _list_files(ods_path / "R")),
+        ("RStudio", "rstudio", _list_files(ods_path / "rstudio")),
+    ]
+    has_installers = any(files for _, _, files in installer_groups)
+
+    pypi_dir = ods_path / "pypi"
+    has_pypi = pypi_dir.is_dir() and any(pypi_dir.iterdir())
+    pypi_index_exists = (pypi_dir / "index.html").is_file()
+
+    minicran_dir = ods_path / "miniCRAN"
+    has_minicran = minicran_dir.is_dir() and any(minicran_dir.iterdir())
+    has_mirrors = has_pypi or has_minicran
+
+    lessons_dir = ods_path / "lessons"
+    lesson_sources = _discover_lessons(lessons_dir)
+    lessons_index_exists = (lessons_dir / "index.html").is_file()
+    has_lessons = lessons_index_exists or any(lessons for _, lessons in lesson_sources)
+
+    base_file_uri = ods_path.resolve().as_uri().rstrip("/")
+
+    a = airium.Airium()
+    a("<!DOCTYPE html>")
+    with a.html(lang="en"):
+        with a.head():
+            a.meta(charset="utf-8")
+            a.meta(name="viewport", content="width=device-width, initial-scale=1")
+            a.title(_t="OfflineDataSci — Offline Data Science Resources")
+            with a.style():
+                a(_INDEX_STYLES)
+        with a.body():
+            with a.header():
+                a.h1(_t="OfflineDataSci")
+                a.p(_t="Local installers, package mirrors, and workshop lessons for working without an internet connection.")
+
+            with a.nav():
+                a.a(href="#installers", _t="Software Installers")
+                a.a(href="#packages", _t="Package Mirrors")
+                a.a(href="#lessons", _t="Workshop Lessons")
+
+            with a.main():
+                with a.section(id="installers"):
+                    a.h2(_t="Software Installers")
+                    if has_installers:
+                        a.p(_t="Select the appropriate installer for your operating system and run it normally.")
+                        for label, subdir, files in installer_groups:
+                            if not files:
+                                continue
+                            a.h3(_t=html.escape(label))
+                            with a.ul():
+                                for filename in files:
+                                    with a.li():
+                                        with a.a(href=_relative_href(subdir, filename)):
+                                            a(html.escape(filename))
+                    else:
+                        with a.p(klass="muted"):
+                            a("No software installers found in this directory yet. Run ")
+                            a.code(_t=html.escape("offlinedatasci install python r rstudio <path>"))
+                            a(" while online to download them.")
+
+                with a.section(id="packages"):
+                    a.h2(_t="Offline Package Mirrors")
+                    if has_mirrors:
+                        if has_pypi:
+                            a.h3(_t="Python Packages (Local PyPI Mirror)")
+                            pypi_href = _relative_href("pypi", "index.html") if pypi_index_exists else _relative_href("pypi") + "/"
+                            with a.p():
+                                a("Browse the mirror: ")
+                                with a.a(href=pypi_href):
+                                    a("pypi/index.html" if pypi_index_exists else "pypi/")
+                            a.p(_t="Install packages from a local directory:")
+                            with a.pre():
+                                a.code(_t=html.escape(f"pip install --index-url {base_file_uri}/pypi/ <package>"))
+                            a.p(_t="Or from a local workshop server:")
+                            with a.pre():
+                                a.code(_t=html.escape("pip install --index-url http://<server-ip>/pypi/ <package>"))
+
+                        if has_minicran:
+                            a.h3(_t="R Packages (Local miniCRAN Mirror)")
+                            with a.p():
+                                a("Browse the mirror directory: ")
+                                with a.a(href=_relative_href("miniCRAN") + "/"):
+                                    a("miniCRAN/")
+                            a.p(_t="Install packages from a local directory in R:")
+                            with a.pre():
+                                a.code(_t=html.escape(f'install.packages("<package>", repos = "{base_file_uri}/miniCRAN")'))
+                            a.p(_t="Or from a local workshop server in R:")
+                            with a.pre():
+                                a.code(_t=html.escape('install.packages("<package>", repos = "http://<server-ip>/miniCRAN")'))
+                    else:
+                        with a.p(klass="muted"):
+                            a("No local package mirrors found yet. Run ")
+                            a.code(_t=html.escape("offlinedatasci install python-packages r-packages <path>"))
+                            a(" while online to create them.")
+
+                with a.section(id="lessons"):
+                    a.h2(_t="Workshop Lessons")
+                    if has_lessons:
+                        if lessons_index_exists:
+                            with a.p():
+                                a("Open the full lessons index: ")
+                                with a.a(href=_relative_href("lessons", "index.html")):
+                                    a("lessons/index.html")
+                        for source, lessons in lesson_sources:
+                            if not lessons:
+                                continue
+                            a.h3(_t=html.escape(source.replace("-", " ").title()))
+                            with a.ul():
+                                for lesson in lessons:
+                                    lesson_index = lessons_dir / source / lesson / "index.html"
+                                    href = (
+                                        _relative_href("lessons", source, lesson, "index.html")
+                                        if lesson_index.is_file()
+                                        else _relative_href("lessons", source, lesson) + "/"
+                                    )
+                                    with a.li():
+                                        with a.a(href=href):
+                                            a(html.escape(lesson.replace("-", " ").title()))
+                    else:
+                        with a.p(klass="muted"):
+                            a("No workshop lessons found yet. Run ")
+                            a.code(_t=html.escape("offlinedatasci install lessons <path>"))
+                            a(" while online to download them.")
+
+            with a.footer():
+                with a.p():
+                    a("Generated by offlinedatasci. Re-run ")
+                    a.code(_t=html.escape("offlinedatasci open --no-browser <path>"))
+                    a(" to refresh this page after adding or removing downloaded materials.")
+
+    index_path = ods_path / "index.html"
+    with open(index_path, "w", encoding="utf-8") as index_file:
+        index_file.write(str(a))
+    return index_path
+
+
+def open_index_page(ods_dir, open_browser=True):
+    """Ensure the top-level index.html exists and optionally open it in a browser.
+
+    Keyword arguments:
+    ods_dir -- Directory containing downloaded offlinedatasci files
+    open_browser -- Whether to open the generated index.html in the default browser
+    """
+    index_path = add_top_level_index_page(ods_dir)
+    if open_browser:
+        webbrowser.open(index_path.resolve().as_uri())
+    return index_path
 
 def download_all(ods_dir):
     """Download all installers, repositories, and lesson materials.
@@ -115,6 +407,11 @@ def download_all(ods_dir):
         download_python_packages(ods_dir)
     except Exception as e:
         console.print(f"[red]Error downloading Python packages: {e}[/red]")
+
+    try:
+        add_top_level_index_page(ods_dir)
+    except Exception as e:
+        console.print(f"[red]Error generating index page: {e}[/red]")
 
 def download_and_save_installer(latest_version_url, destination_path, progress):
     """Download and save installer in user given path.
